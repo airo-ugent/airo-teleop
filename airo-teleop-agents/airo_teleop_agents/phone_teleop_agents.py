@@ -1,4 +1,4 @@
-from typing import Callable, Sequence
+from typing import Callable, Sequence, Tuple
 import time
 import warnings
 
@@ -6,6 +6,7 @@ import numpy as np
 
 from airo_teleop_agents.teleop_agent import TeleopAgent
 from airo_teleop_devices.phone_teleop_device import PhoneTeleopDevice
+from airo_robots.grippers.parallel_position_gripper import ParallelPositionGripper
 from airo_robots.manipulators.position_manipulator import PositionManipulator
 from airo_typing import HomogeneousMatrixType
 from airo_teleop_phone.rotation import Rotation
@@ -222,3 +223,65 @@ class Phone4PositionManipulator(TeleopAgent):
 
     def get_enabled_axes(self) -> list[bool]:
         return self.enabled_axes
+
+
+class Phone4PositionManipulator_ParallelGripper(Phone4PositionManipulator):
+    def __init__(
+        self,
+        position_manipulator: PositionManipulator,
+        gripper: ParallelPositionGripper,
+        phone_config,
+        gripper_step_m: float = 0.005,
+        gripper_max_lead_m: float = 0.003,
+        **kwargs,
+    ) -> None:
+        """
+        As Phone4PositionManipulator, plus a parallel gripper. Returns a (4x4 TCP pose, gripper width in metres) tuple.
+
+        The gripper starts at the width it has and changes only while a button is held: close is B3 in the HEBI app
+        (iOS) or the web UI's "close" button (Android), open is B4 / "open". This works whether or not the arm is
+        enabled. The target moves `gripper_step_m` per update but never more than `gripper_max_lead_m` beyond the
+        measured width, so fingers blocked by an object squeeze at most that much, and stop that close after the
+        button is released.
+
+        :param gripper: airo_robots ParallelPositionGripper object, like Robotiq2F85 or SchunkEGK40
+        :param gripper_step_m: width change per update while a button is held
+        :param gripper_max_lead_m: how far the target may run ahead of the measured width
+        :param kwargs: passed on to Phone4PositionManipulator
+        """
+        if gripper_step_m <= 0:
+            raise ValueError("gripper_step_m must be positive")
+        if gripper_max_lead_m <= 0:
+            # with a lead <= 0 the target can never move past the fingers: the buttons would silently do nothing
+            raise ValueError("gripper_max_lead_m must be positive")
+        self.gripper = gripper
+        self.gripper_step_m = gripper_step_m
+        self.gripper_max_lead_m = gripper_max_lead_m
+        self._gripper_target: float | None = None
+        super().__init__(position_manipulator, phone_config, **kwargs)
+
+    def gripper_width(self) -> float:
+        """Hold the target; move it while close or open is held, at most gripper_max_lead_m past the fingers."""
+        if self._gripper_target is None:
+            self._gripper_target = float(self.gripper.get_current_width())
+        # empty when the phone sent no fresh data (see PhoneTeleopDevice), so stale buttons never move the gripper
+        raw_inputs = getattr(self.teleop_device, "last_raw_inputs", None) or {}
+        closing = bool(raw_inputs.get("gripper_close", False))
+        opening = bool(raw_inputs.get("gripper_open", False))
+        if opening != closing:
+            specs = self.gripper.gripper_specs
+            measured = float(self.gripper.get_current_width())
+            if opening:
+                target = min(max(self._gripper_target, measured) + self.gripper_step_m, measured + self.gripper_max_lead_m)
+            else:
+                target = max(min(self._gripper_target, measured) - self.gripper_step_m, measured - self.gripper_max_lead_m)
+            self._gripper_target = float(np.clip(target, specs.min_width, specs.max_width))
+        return self._gripper_target
+
+    def _build_transform_func(self) -> Callable:
+        pose_func = super()._build_transform_func()
+
+        def transform_func(raw_data: np.ndarray) -> Tuple[HomogeneousMatrixType, float]:
+            return pose_func(raw_data), self.gripper_width()
+
+        return transform_func

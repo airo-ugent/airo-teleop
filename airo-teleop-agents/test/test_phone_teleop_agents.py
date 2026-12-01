@@ -87,3 +87,86 @@ def test_invalid_precision_scale(monkeypatch):
     monkeypatch.setattr(phone_teleop_agents, "PhoneTeleopDevice", FakePhoneDevice)
     with pytest.raises(ValueError):
         Phone4PositionManipulator(FakeRobot(TCP), phone_config=None, precision_scale=0.0)
+
+
+# ── Phone4PositionManipulator_ParallelGripper ──────────────────────────────
+
+class FakeGripper:
+    """Fingers follow the commanded width, unless blocked by an object at `blocked_at`."""
+
+    class Specs:
+        min_width = 0.0
+        max_width = 0.085
+
+    gripper_specs = Specs()
+
+    def __init__(self, width=0.04, blocked_at=None):
+        self.width = width
+        self.blocked_at = blocked_at
+
+    def get_current_width(self):
+        return self.width
+
+    def command(self, width):
+        self.width = max(width, self.blocked_at) if self.blocked_at is not None else width
+
+
+@pytest.fixture
+def gripper_agent(monkeypatch):
+    monkeypatch.setattr(phone_teleop_agents, "PhoneTeleopDevice", FakePhoneDevice)
+    with pytest.warns(UserWarning):
+        return phone_teleop_agents.Phone4PositionManipulator_ParallelGripper(
+            FakeRobot(TCP), FakeGripper(), phone_config=None, gripper_step_m=0.005, gripper_max_lead_m=0.003
+        )
+
+
+def gripper_step(agent, enabled=False, **buttons):
+    agent.teleop_device.last_raw_inputs = buttons
+    pose, width = agent.transform_func(np.array([0.0] * 6 + [1.0 if enabled else 0.0]))
+    agent.gripper.command(width)
+    return pose, width
+
+
+def test_gripper_holds_its_width_without_buttons(gripper_agent):
+    pose, width = gripper_step(gripper_agent)
+    assert width == pytest.approx(0.04)
+    np.testing.assert_allclose(pose, TCP)
+
+
+def test_gripper_buttons_step_the_width_whether_or_not_the_arm_is_enabled(gripper_agent):
+    gripper_step(gripper_agent)
+    _, width = gripper_step(gripper_agent, gripper_open=True)
+    assert width == pytest.approx(0.043)  # step 5 mm, capped at 3 mm past the measured width
+    _, width = gripper_step(gripper_agent, enabled=True, gripper_close=True)
+    assert width == pytest.approx(0.040)
+    _, width = gripper_step(gripper_agent, gripper_open=True, gripper_close=True)  # both: no change
+    assert width == pytest.approx(0.040)
+
+
+def test_gripper_clamped_to_its_range(gripper_agent):
+    for _ in range(40):
+        _, width = gripper_step(gripper_agent, gripper_open=True)
+    assert width == pytest.approx(FakeGripper.Specs.max_width)
+
+
+def test_gripper_squeezes_a_blocking_object_at_most_max_lead(gripper_agent):
+    gripper_agent.gripper.blocked_at = 0.03
+    for _ in range(10):
+        _, width = gripper_step(gripper_agent, gripper_close=True)
+    assert width == pytest.approx(0.03 - 0.003)
+
+
+def test_gripper_ignores_stale_buttons(gripper_agent):
+    """PhoneTeleopDevice empties last_raw_inputs when the phone sent nothing: the gripper must then hold."""
+    gripper_step(gripper_agent, gripper_open=True)
+    _, width = gripper_step(gripper_agent)
+    assert width == pytest.approx(0.043)
+
+
+@pytest.mark.parametrize("kwargs", [{"gripper_step_m": 0.0}, {"gripper_max_lead_m": 0.0}])
+def test_gripper_invalid_parameters(monkeypatch, kwargs):
+    monkeypatch.setattr(phone_teleop_agents, "PhoneTeleopDevice", FakePhoneDevice)
+    with pytest.raises(ValueError):
+        phone_teleop_agents.Phone4PositionManipulator_ParallelGripper(
+            FakeRobot(TCP), FakeGripper(), phone_config=None, **kwargs
+        )

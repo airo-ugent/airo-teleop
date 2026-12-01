@@ -83,7 +83,11 @@ class _PhoneBase:
 # ── iOS (HEBI Mobile I/O) ───────────────────────────────────────────────────
 
 class IOSPhone(_PhoneBase):
-    """iPhone via HEBI Mobile I/O: hold B1 to move, press B2 to toggle precision mode."""
+    """iPhone via HEBI Mobile I/O: hold B1 to move, press B2 to toggle precision mode, hold B3 / B4 to close / open
+    the gripper (reported as raw_inputs["gripper_close"] / ["gripper_open"], like Android's close / open buttons)."""
+
+    # HEBI Mobile I/O button -> label shown in the app
+    BUTTON_LABELS = {1: "move", 2: "precision", 3: "close", 4: "open"}
 
     name = "ios_phone"
 
@@ -113,7 +117,19 @@ class IOSPhone(_PhoneBase):
             )
         self._group = group
         logger.info("Connected to HEBI group with %d module(s).", group.size)
+        self._label_buttons()
         self.calibrate()
+
+    def _label_buttons(self) -> None:
+        """Show what each button does in the app. Best effort: the buttons work the same without labels."""
+        try:
+            cmd = hebi.GroupCommand(self._group.size)
+            for button, label in self.BUTTON_LABELS.items():
+                cmd.io.b.set_label(button, label)
+            if not self._group.send_command_with_acknowledgement(cmd):
+                logger.warning("The HEBI Mobile I/O app did not acknowledge the button labels.")
+        except Exception as exc:  # labels are cosmetic, never block teleop on them
+            logger.warning("Could not label the HEBI Mobile I/O buttons: %s", exc)
 
     def calibrate(self) -> None:
         print("Press and hold B1 in the HEBI Mobile I/O app to capture this pose...\n")
@@ -172,6 +188,8 @@ class IOSPhone(_PhoneBase):
             self._precision = not self._precision
         self._prev_b2 = b2
         raw_inputs["precision"] = self._precision
+        raw_inputs["gripper_close"] = bool(raw_inputs.get("b3", 0))
+        raw_inputs["gripper_open"] = bool(raw_inputs.get("b4", 0))
 
         enable = bool(raw_inputs.get("b1", 0))
         if enable and not self._enabled:
@@ -271,6 +289,9 @@ class AndroidPhone(_PhoneBase):
             "precision": bool(msg.get("precision", False)),
             "reservedButtonA": bool(msg.get("reservedButtonA", False)),
             "reservedButtonB": bool(msg.get("reservedButtonB", False)),
+            # the web UI labels A "close" and B "open"; same keys as IOSPhone's B3 / B4
+            "gripper_close": bool(msg.get("reservedButtonA", False)),
+            "gripper_open": bool(msg.get("reservedButtonB", False)),
             "startRecording": bool(msg.get("startRecording", False)),
             "cancelRecording": bool(msg.get("cancelRecording", False)),
             "stopRecording": bool(msg.get("stopRecording", False)),
