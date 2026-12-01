@@ -36,6 +36,7 @@ class PhoneTeleopDevice(TeleopDevice):
     def get_raw_state(self) -> npt.NDArray[np.float64]:
         action = self._phone.get_action()
         if not action:
+            self.last_raw_inputs = {}  # no fresh phone data: don't keep reporting the last buttons as held
             return np.zeros(7, dtype=np.float64)
 
         pos = action.get("phone.pos")

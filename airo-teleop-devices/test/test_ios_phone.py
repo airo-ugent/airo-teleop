@@ -1,4 +1,4 @@
-"""Tests for the iOS phone's B2 precision toggle, with a fake HEBI group (no phone or hebi lookup needed)."""
+"""Tests for the iOS phone's B2 precision toggle and B3 / B4 gripper buttons, with a fake HEBI group (no phone or hebi lookup needed)."""
 
 import numpy as np
 import pytest
@@ -40,7 +40,7 @@ class FakeGroup:
     size = 1
 
     def __init__(self):
-        self.buttons = {1: 0, 2: 0}
+        self.buttons = {1: 0, 2: 0, 3: 0, 4: 0}
 
     def get_next_feedback(self):
         return [FakePose(dict(self.buttons))]
@@ -73,3 +73,12 @@ def test_b2_press_toggles_precision_once_per_press(phone):
     assert precision_after(phone, 0) is True  # release: stays on
     assert precision_after(phone, 1) is False  # second press: off
     assert precision_after(phone, 0) is False
+
+
+@pytest.mark.parametrize("b3, b4", [(0, 0), (1, 0), (0, 1), (1, 1)])
+def test_b3_b4_are_gripper_close_open(phone, b3, b4):
+    phone._group.buttons[3] = b3
+    phone._group.buttons[4] = b4
+    raw_inputs = phone.get_action()["phone.raw_inputs"]
+    assert raw_inputs["gripper_close"] is bool(b3)
+    assert raw_inputs["gripper_open"] is bool(b4)
