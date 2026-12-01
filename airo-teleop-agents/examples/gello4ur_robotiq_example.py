@@ -17,7 +17,7 @@ robotiq = Robotiq2F85(host_ip=UR_IP)
 # a gello: see airo_teleop_devices/test/gello_calibration.py
 gello_config = GelloTeleopDevice.GELLO1_DEFAULT_CONFIG
 # gello_config.gripper_config = None  # Uncomment if you want to recalibrate the trigger
-USE_JOINT_SPACE = False
+USE_JOINT_SPACE = True
 CONTROL_ROBOT = True  # If True, will command the UR robot & Robotiq; if False, will only print the teleop actions
 # Each Robotiq move() is a blocking round trip to the URCap, so only send a new width when it changed this much (m)
 GRIPPER_DEADBAND = 0.002
