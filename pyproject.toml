@@ -1,0 +1,38 @@
+# uv environment for the whole repo: `uv sync` creates .venv with both packages (editable) and all dependencies.
+# The repo root itself is not a package; airo-teleop-devices and airo-teleop-agents keep their own setup.py.
+[project]
+name = "airo-teleop"
+version = "2025.12.0"
+description = "Development environment for airo-teleop-devices and airo-teleop-agents"
+requires-python = ">=3.11"
+dependencies = [
+    "airo-teleop-devices",
+    "airo-teleop-agents",
+    # airo-teleop-devices
+    "numpy>=2.0",
+    "scipy",
+    "loguru",
+    "dynamixel-sdk",      # Gello
+    "pyspacemouse",       # SpaceMouse (needs libhidapi, see below)
+    "pure-python-adb",    # Meta Quest
+    "hebi-py",            # phone, iOS (HEBI Mobile I/O)
+    "teleop",             # phone, Android (WebXR)
+    # airo-teleop-agents
+    "airo-robots[ur,schunk]",  # URrtde, SchunkGripperProcess (Robotiq needs no extra)
+    "airo-typing",
+    "ur-analytic-ik",
+    "rerun-sdk",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+# examples/phone_debug_rerun.py's robot model visualisation
+debug = ["placo"]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.uv.sources]
+airo-teleop-devices = { path = "airo-teleop-devices", editable = true }
+airo-teleop-agents = { path = "airo-teleop-agents", editable = true }
