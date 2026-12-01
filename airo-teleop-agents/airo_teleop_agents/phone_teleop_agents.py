@@ -39,8 +39,8 @@ class Phone4PositionManipulator(TeleopAgent):
         :param max_rotation_step_rad: Max rotation step per update in radians
         :param enabled_axes: Boolean array for enabling xyz and rpy axes
         :param auto_connect: If True, connect and calibrate during initialization
-        :param precision_scale: precision ("sniper") mode: while the web UI's "precision" toggle is on (Android; the
-            right controller's button 0 on a WebXR VR device), translation and rotation are scaled by this factor too.
+        :param precision_scale: precision ("sniper") mode: while precision is toggled on (B2 in the HEBI app on iOS; the
+            web UI's "precision" toggle on Android; the right controller's button 0 on a WebXR VR device), translation and rotation are scaled by this factor too.
             Switching it restarts the stroke from the last command, so the switch itself does not move the robot.
             None disables precision mode.
         """
@@ -214,7 +214,7 @@ class Phone4PositionManipulator(TeleopAgent):
         return translation_map, rotation_map
 
     def _precision_on(self) -> bool:
-        """Precision mode: the web UI's toggle is on; always False if precision_scale is None."""
+        """Precision mode: toggled on (B2 on iOS, the web UI's toggle on Android); always False if precision_scale is None."""
         if self.precision_scale is None:
             return False
         raw_inputs = getattr(self.teleop_device, "last_raw_inputs", None) or {}
