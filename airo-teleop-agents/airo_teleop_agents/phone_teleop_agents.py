@@ -12,6 +12,9 @@ from airo_typing import HomogeneousMatrixType
 from airo_teleop_phone.rotation import Rotation
 
 
+# a pause between gripper updates longer than this counts as this long, so it does not turn into one large step
+_MAX_GRIPPER_DT_S = 0.2
+
 class Phone4PositionManipulator(TeleopAgent):
     def __init__(
         self,
@@ -99,9 +102,10 @@ class Phone4PositionManipulator(TeleopAgent):
                 if not self._prev_enabled:
                     self._enable_time_s = time.monotonic()
                     self._last_command_pose = ref_pose.copy()
-                    # the phone is re-calibrated on enable: its pose is measured from zero again
-                    self._phone_reference_pos = np.zeros(3)
-                    self._phone_reference_rot = Rotation.from_rotvec(np.zeros(3))
+                    # the stroke starts at the phone's current pose. That is zero when the phone re-calibrated on this
+                    # enable, but not when the agent was reset() while move was held
+                    self._phone_reference_pos = pos.copy()
+                    self._phone_reference_rot = Rotation.from_rotvec(rotvec)
                     self.precision = self._precision_on()
 
                 precision = self._precision_on()
@@ -214,6 +218,20 @@ class Phone4PositionManipulator(TeleopAgent):
         rotation_map = yaw_rot @ rotation_map_base
         return translation_map, rotation_map
 
+    def reset(self) -> None:
+        """Forget the held target: the next action starts from the measured TCP pose.
+
+        While move is released, the agent keeps returning the last pose it commanded. Call this when something else
+        moved the robot in the meantime (e.g. a policy rollout or a scripted move), or the robot would move back.
+        """
+        self._reference_pose = None
+        self._command_when_disabled = None
+        self._last_command_pose = None
+        self._enable_time_s = None
+        self._prev_enabled = False
+        self._phone_reference_pos = np.zeros(3)
+        self._phone_reference_rot = Rotation.from_rotvec(np.zeros(3))
+
     def _precision_on(self) -> bool:
         """Precision mode: toggled on (B2 on iOS, the web UI's toggle on Android); always False if precision_scale is None."""
         if self.precision_scale is None:
@@ -231,8 +249,8 @@ class Phone4PositionManipulator_ParallelGripper(Phone4PositionManipulator):
         position_manipulator: PositionManipulator,
         gripper: ParallelPositionGripper,
         phone_config,
-        gripper_step_m: float = 0.005,
-        gripper_max_lead_m: float = 0.003,
+        gripper_speed: float = 0.05,
+        gripper_max_lead_m: float = 0.006,
         **kwargs,
     ) -> None:
         """
@@ -240,30 +258,46 @@ class Phone4PositionManipulator_ParallelGripper(Phone4PositionManipulator):
 
         The gripper starts at the width it has and changes only while a button is held: close is B3 in the HEBI app
         (iOS) or the web UI's "close" button (Android), open is B4 / "open". This works whether or not the arm is
-        enabled. The target moves `gripper_step_m` per update but never more than `gripper_max_lead_m` beyond the
-        measured width, so fingers blocked by an object squeeze at most that much, and stop that close after the
-        button is released.
+        enabled. The target moves at `gripper_speed` (independent of the loop rate) but never more than
+        `gripper_max_lead_m` beyond the measured width, so fingers blocked by an object squeeze at most that much,
+        and stop that close after the button is released.
+
+        Set the gripper's own speed to about `gripper_speed` too (e.g. `gripper.speed = 0.05`): a gripper that runs
+        faster (the Robotiq 2F-85 starts at 0.15 m/s) reaches each small target early and waits for the next one,
+        which is jerky.
 
         :param gripper: airo_robots ParallelPositionGripper object, like Robotiq2F85 or SchunkEGK40
-        :param gripper_step_m: width change per update while a button is held
+        :param gripper_speed: speed of the target width while a button is held, in m/s
         :param gripper_max_lead_m: how far the target may run ahead of the measured width
         :param kwargs: passed on to Phone4PositionManipulator
         """
-        if gripper_step_m <= 0:
-            raise ValueError("gripper_step_m must be positive")
+        if gripper_speed <= 0:
+            raise ValueError("gripper_speed must be positive")
         if gripper_max_lead_m <= 0:
             # with a lead <= 0 the target can never move past the fingers: the buttons would silently do nothing
             raise ValueError("gripper_max_lead_m must be positive")
         self.gripper = gripper
-        self.gripper_step_m = gripper_step_m
+        self.gripper_speed = gripper_speed
         self.gripper_max_lead_m = gripper_max_lead_m
         self._gripper_target: float | None = None
+        self._gripper_time_s: float | None = None
         super().__init__(position_manipulator, phone_config, **kwargs)
+
+    def reset(self) -> None:
+        """As Phone4PositionManipulator.reset; the gripper target also restarts from the measured width."""
+        super().reset()
+        self._gripper_target = None
+        self._gripper_time_s = None
 
     def gripper_width(self) -> float:
         """Hold the target; move it while close or open is held, at most gripper_max_lead_m past the fingers."""
+        now = time.monotonic()
         if self._gripper_target is None:
             self._gripper_target = float(self.gripper.get_current_width())
+            self._gripper_time_s = now
+        # clip dt, so a pause between updates does not turn into one large step
+        dt = min(now - self._gripper_time_s, _MAX_GRIPPER_DT_S)
+        self._gripper_time_s = now
         # empty when the phone sent no fresh data (see PhoneTeleopDevice), so stale buttons never move the gripper
         raw_inputs = getattr(self.teleop_device, "last_raw_inputs", None) or {}
         closing = bool(raw_inputs.get("gripper_close", False))
@@ -271,10 +305,11 @@ class Phone4PositionManipulator_ParallelGripper(Phone4PositionManipulator):
         if opening != closing:
             specs = self.gripper.gripper_specs
             measured = float(self.gripper.get_current_width())
+            step = self.gripper_speed * dt
             if opening:
-                target = min(max(self._gripper_target, measured) + self.gripper_step_m, measured + self.gripper_max_lead_m)
+                target = min(max(self._gripper_target, measured) + step, measured + self.gripper_max_lead_m)
             else:
-                target = max(min(self._gripper_target, measured) - self.gripper_step_m, measured - self.gripper_max_lead_m)
+                target = max(min(self._gripper_target, measured) - step, measured - self.gripper_max_lead_m)
             self._gripper_target = float(np.clip(target, specs.min_width, specs.max_width))
         return self._gripper_target
 

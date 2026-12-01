@@ -26,6 +26,9 @@ PHONE_FORWARD_AXIS = "-x"  # robot base axis the phone's top edge points along a
 ENABLE_TRANSLATIONS = True
 ENABLE_ROTATIONS = True
 CONTROL_ROBOT = False  # If True, will command the UR robot & Robotiq; if False, will only print the teleop actions
+# Gripper speed while close / open is held (m/s); also set as the Robotiq's own speed: at its default 0.15 m/s it
+# reaches each small target early and waits for the next one, which is jerky
+GRIPPER_SPEED = 0.05
 # Each Robotiq move() is a blocking round trip to the URCap, so only send a new width when it changed this much (m)
 GRIPPER_DEADBAND = 0.001
 LOOP_DELAY = 0.1  # seconds (10 Hz)
@@ -34,10 +37,12 @@ LOOP_DELAY = 0.1  # seconds (10 Hz)
 ur = URrtde(ip_address=UR_IP)
 # The Robotiq 2F-85 is driven through the Robotiq URCap on the UR controller, so it uses the robot's IP.
 robotiq = Robotiq2F85(host_ip=UR_IP)
+robotiq.speed = GRIPPER_SPEED  # clipped to the Robotiq's speed range
 teleop_agent = Phone4PositionManipulator_ParallelGripper(
     position_manipulator=ur,
     gripper=robotiq,
     phone_config=PhoneConfig(phone_os=PHONE_OS),
+    gripper_speed=GRIPPER_SPEED,
     translation_scale=0.5,
     rotation_scale=1.0,
     phone_forward_axis=PHONE_FORWARD_AXIS,
