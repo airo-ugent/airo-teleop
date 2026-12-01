@@ -83,6 +83,8 @@ class _PhoneBase:
 # ── iOS (HEBI Mobile I/O) ───────────────────────────────────────────────────
 
 class IOSPhone(_PhoneBase):
+    """iPhone via HEBI Mobile I/O: hold B1 to move, press B2 to toggle precision mode."""
+
     name = "ios_phone"
 
     def __init__(self, config: PhoneConfig):
@@ -90,6 +92,10 @@ class IOSPhone(_PhoneBase):
         _require("teleop")
         self.config = config
         self._group = None
+        # Precision ("sniper") mode, toggled on each B2 press; reported as raw_inputs["precision"] like Android's
+        # web UI toggle.
+        self._precision = False
+        self._prev_b2 = False
 
     @property
     def is_connected(self) -> bool:
@@ -160,6 +166,12 @@ class IOSPhone(_PhoneBase):
                         raw_inputs[f"b{ch}"] = int(b.get_int(ch))
                     elif hasattr(b, "has_bool") and b.has_bool(ch):
                         raw_inputs[f"b{ch}"] = int(b.get_bool(ch))
+
+        b2 = bool(raw_inputs.get("b2", 0))
+        if b2 and not self._prev_b2:
+            self._precision = not self._precision
+        self._prev_b2 = b2
+        raw_inputs["precision"] = self._precision
 
         enable = bool(raw_inputs.get("b1", 0))
         if enable and not self._enabled:
@@ -297,6 +309,7 @@ class Phone:
 
     Routes to ``IOSPhone`` (HEBI Mobile I/O) or ``AndroidPhone`` (WebXR) based on
     ``config.phone_os``.  Press and hold **B1** (iOS) or touch-and-move (Android) to enable.
+    Precision mode is toggled with **B2** (iOS) or the web UI's precision toggle (Android).
     """
 
     name = "phone"
